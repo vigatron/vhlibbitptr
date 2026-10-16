@@ -173,5 +173,3 @@ The `align()` method is highly useful when transitioning from bit-level operatio
 
 Copyright (c) 2025 Viktor Glebov / V01G04A81  
 This code is provided as-is for embedded and systems programming tasks.
-```
-
