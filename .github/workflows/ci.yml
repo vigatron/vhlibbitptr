@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & test (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: GCC
+            cxx: g++
+          - compiler: Clang
+            cxx: clang++
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTS=ON
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    name: ASan & UBSan (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: GCC
+            cxx: g++
+          - compiler: Clang
+            cxx: clang++
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S . -B build-sanitizers
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DENABLE_SANITIZERS=ON
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+
+      - name: Build
+        run: cmake --build build-sanitizers --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build-sanitizers --output-on-failure
+
+  install-and-consume:
+    name: Install & consumer smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build library
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTS=OFF
+
+      - name: Install library
+        run: >
+          cmake --install build
+          --prefix "${{ runner.temp }}/vhlibbitptr-install"
+
+      - name: Configure and run consumer
+        run: |
+          set -euo pipefail
+          CONSUMER_DIR="${{ runner.temp }}/vhlibbitptr-consumer"
+          INSTALL_DIR="${{ runner.temp }}/vhlibbitptr-install"
+          mkdir -p "$CONSUMER_DIR"
+
+          cat > "$CONSUMER_DIR/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(vhlibbitptr_consumer LANGUAGES CXX)
+
+          find_package(vhlibbitptr 0.1.0 CONFIG REQUIRED)
+
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE vhlib_bitptr)
+          EOF
+
+          cat > "$CONSUMER_DIR/main.cpp" <<'EOF'
+          #include <vhlibbitptr/VHBitPtr.hpp>
+          #include <vhlibbitptr/version_bitptr.h>
+          #include <vhlibbitptr.hpp>
+
+          int main() {
+              vhlib::u8 buf[1] = {};
+              const vhlib::u32 capacity = sizeof(buf) * 8;
+              vhlib::VHBitPtr p(buf, 0, false, capacity);
+              p.PByte(0xA5);
+              p.set(buf, 0, false, capacity);
+              return (p.GByte() == 0xA5 && VHLIB_BITPTR_VERSION_MAJOR == 0) ? 0 : 1;
+          }
+          EOF
+
+          cmake -S "$CONSUMER_DIR" -B "$CONSUMER_DIR/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$INSTALL_DIR"
+          cmake --build "$CONSUMER_DIR/build" --parallel
+          "$CONSUMER_DIR/build/consumer"
