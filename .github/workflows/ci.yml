@@ -82,6 +82,9 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTS=OFF
 
+      - name: Compile library
+        run: cmake --build build --parallel
+
       - name: Install library
         run: >
           cmake --install build
